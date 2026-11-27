@@ -1,0 +1,29 @@
+# ---- 实验数据：课题组未发表内容，不随仓库分发 ----
+data/raw/
+*.csv
+*.xlsx
+*.xls
+# 合成样例例外（文件头明确标注 SYNTHETIC，仅用于跑通流水线）
+!examples/raw/*.csv
+
+# ---- 运行输出 ----
+outputs/
+输出/
+output/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---- IDE / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---- Jupyter ----
+.ipynb_checkpoints/

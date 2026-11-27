@@ -1,0 +1,7 @@
+# 统一换行，避免 Windows/macOS 协作时的 CRLF 噪音
+* text=auto eol=lf
+
+# 二进制文件不做换行转换
+*.jpg binary
+*.png binary
+*.xlsx binary
