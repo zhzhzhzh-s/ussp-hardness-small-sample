@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import math
 import re
@@ -37,7 +38,10 @@ warnings.filterwarnings("ignore")
 SOURCE_DIR = DATA_DIR
 OUT = ensure_out()
 
-plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "Arial Unicode MS"]
+plt.rcParams["font.sans-serif"] = [
+    "Microsoft YaHei", "SimHei", "Noto Sans CJK SC",
+    "Noto Sans CJK JP", "Arial Unicode MS", "DejaVu Sans",
+]
 plt.rcParams["axes.unicode_minus"] = False
 
 
@@ -63,6 +67,22 @@ def parse_condition_from_name(path: Path) -> tuple[int, int, int, int]:
     )
 
 
+def read_raw_csv(path: Path) -> pd.DataFrame:
+    """逐行读入原始硬度 CSV，并补齐参差不齐的行。
+
+    设备导出的原始文件各行列数并不一致：首行标题无逗号（1 段）、元数据行
+    含 4 段、空行为 0 段、数据行为「深度 + 3 条测量线」共 4 段。
+    直接交给 ``pd.read_csv`` 时，pandas 会按首行推断字段数为 1，读到第二行
+    立刻抛 ``ParserError: Expected 1 fields ... saw 4``。因此这里用 csv 模块
+    逐行解析，再按最大列宽补空字段，交给下游按位置索引。
+    """
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        parsed = [row for row in csv.reader(handle)]
+    width = max((len(row) for row in parsed), default=0)
+    padded = [row + [""] * (width - len(row)) for row in parsed]
+    return pd.DataFrame(padded)
+
+
 def load_long_data() -> pd.DataFrame:
     rows: list[dict] = []
     files = sorted(
@@ -78,7 +98,7 @@ def load_long_data() -> pd.DataFrame:
     for path in files:
         diameter, amplitude, time_s, count = parse_condition_from_name(path)
         condition_id = f"d{diameter}_A{amplitude}_t{time_s}_n{count}"
-        raw = pd.read_csv(path, header=None, encoding="utf-8-sig")
+        raw = read_raw_csv(path)
         measurement_block_started = False
         for row_idx in range(4, len(raw)):
             depth = pd.to_numeric(raw.iloc[row_idx, 0], errors="coerce")

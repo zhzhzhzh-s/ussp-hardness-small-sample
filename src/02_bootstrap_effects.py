@@ -1,7 +1,8 @@
 """第二阶段：重复性、受控单因素效应和数据充分性诊断。"""
 
-from pathlib import Path
 import json
+import re
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -15,8 +16,59 @@ P2.mkdir(parents=True, exist_ok=True)
 RNG = np.random.default_rng(20260731)
 N_BOOT = 5000
 
-plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei"]
+plt.rcParams["font.sans-serif"] = [
+    "Microsoft YaHei", "SimHei", "Noto Sans CJK SC",
+    "Noto Sans CJK JP", "DejaVu Sans",
+]
 plt.rcParams["axes.unicode_minus"] = False
+
+
+
+_CID_RE = re.compile(r"^d(?P<d>\d+)_A(?P<a>\d+)_t(?P<t>\d+)_n(?P<n>\d+)$")
+# (序号, 中文名, 单位) —— 与 condition_id 的四元组顺序一致
+_FACTORS = ((0, "丸径", "mm"), (1, "振幅", "μm"), (2, "时间", "s"), (3, "丸数", ""))
+
+
+def parse_cid(cid: str):
+    """把 ``d3_A25_t120_n10`` 解析成 (丸径, 振幅, 时间, 丸数)。"""
+    m = _CID_RE.match(cid)
+    if not m:
+        return None
+    return tuple(int(m.group(k)) for k in ("d", "a", "t", "n"))
+
+
+def build_contrasts(cids):
+    """由实际条件集合自动生成单因素受控对比。
+
+    参照条件取「单因素邻域最多」的那个（同分时取参数和最小的），
+    再枚举只差一个因素的条件，生成 ``X vs 参照`` 的对比。
+    这样条件集合变动时不会出现写死的条件名。
+    """
+    parsed = {c: parse_cid(c) for c in cids}
+    parsed = {c: v for c, v in parsed.items() if v is not None}
+    if len(parsed) < 2:
+        return []
+
+    def neighbors(cid):
+        base = parsed[cid]
+        out = []
+        for other, vec in parsed.items():
+            if other == cid:
+                continue
+            diff = [i for i in range(4) if vec[i] != base[i]]
+            if len(diff) == 1:
+                out.append((diff[0], other))
+        return out
+
+    ref = max(parsed, key=lambda c: (len(neighbors(c)), -sum(parsed[c])))
+    rows = []
+    for idx, other in sorted(neighbors(ref), key=lambda x: (x[0], parsed[x[1]][x[0]])):
+        _, name, unit = _FACTORS[idx]
+        v1, v0 = parsed[other][idx], parsed[ref][idx]
+        label = f"{name}{v1} vs {v0}"
+        comparison = f"{v1}-{v0}" + (f" {unit}" if unit else "")
+        rows.append((label, other, ref, name, comparison))
+    return rows
 
 
 def bootstrap_condition(g: pd.DataFrame) -> pd.DataFrame:
@@ -69,16 +121,7 @@ def main():
         )
     precision = pd.DataFrame(precision_rows).sort_values("surface_ci95_width", ascending=False)
 
-    contrasts = [
-        ("丸径2 vs 3", "d2_A25_t120_n10", "d3_A25_t120_n10", "丸径", "2-3 mm"),
-        ("丸径4 vs 3", "d4_A25_t120_n10", "d3_A25_t120_n10", "丸径", "4-3 mm"),
-        ("振幅20 vs 25", "d3_A20_t120_n10", "d3_A25_t120_n10", "振幅", "20-25 μm"),
-        ("振幅30 vs 25", "d3_A30_t120_n10", "d3_A25_t120_n10", "振幅", "30-25 μm"),
-        ("丸数20 vs 10", "d3_A25_t120_n20", "d3_A25_t120_n10", "丸数", "20-10"),
-        ("时间150 vs 120", "d3_A25_t150_n10", "d3_A25_t120_n10", "时间", "150-120 s"),
-        ("时间180 vs 120", "d3_A25_t180_n10", "d3_A25_t120_n10", "时间", "180-120 s"),
-        ("时间240 vs 120", "d3_A25_t240_n10", "d3_A25_t120_n10", "时间", "240-120 s"),
-    ]
+    contrasts = build_contrasts(list(boot.keys()))
     contrast_rows = []
     for label, cid1, cid0, family, comparison in contrasts:
         b1, b0 = boot[cid1], boot[cid0]
@@ -133,6 +176,12 @@ def main():
             },
         ]
     )
+
+    if effects.empty:
+        precision.to_csv(P2 / "数据_重复性与置信区间.csv", index=False, encoding="utf-8-sig")
+        design.to_csv(P2 / "数据_设计矩阵充分性.csv", index=False, encoding="utf-8-sig")
+        print("条件集合中不存在单因素对比，已跳过效应图。")
+        return
 
     precision.to_csv(P2 / "数据_重复性与置信区间.csv", index=False, encoding="utf-8-sig")
     effects.to_csv(P2 / "数据_受控效应对比.csv", index=False, encoding="utf-8-sig")
